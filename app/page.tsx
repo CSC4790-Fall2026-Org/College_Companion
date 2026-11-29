@@ -216,6 +216,7 @@ export default function Home() {
   const [editingDeadlineTitle, setEditingDeadlineTitle] = useState("");
   const [editingDeadlineDate, setEditingDeadlineDate] = useState("");
   const [deadlineView, setDeadlineView] = useState<DeadlineView>("list");
+  const [selectedTimelineMonth, setSelectedTimelineMonth] = useState<string | null>(null);
   const [calendarDate, setCalendarDate] = useState(() => {
     const today = new Date();
     return new Date(today.getFullYear(), today.getMonth(), 1);
@@ -707,6 +708,48 @@ export default function Home() {
   const dashboardDeadlines = [...homepageDeadlines]
     .sort((first, second) => first.date.localeCompare(second.date))
     .slice(0, 3);
+  const applicationProgress = checklistSchools
+    .flatMap((school) => school.requirements)
+    .reduce((progress, requirement) => {
+      const category = requirement.category.trim() || "Other";
+      const categoryProgress = progress.get(category) ?? { completed: 0, total: 0 };
+      categoryProgress.total += 1;
+      if (requirement.done) {
+        categoryProgress.completed += 1;
+      }
+      progress.set(category, categoryProgress);
+      return progress;
+    }, new Map<string, { completed: number; total: number }>());
+  const applicationProgressItems = Array.from(applicationProgress.entries())
+    .map(([category, progress]) => ({
+      category,
+      ...progress,
+      percentage: Math.round((progress.completed / progress.total) * 100),
+    }))
+    .sort((first, second) => first.category.localeCompare(second.category));
+  const timelineMonths = Array.from({ length: 6 }, (_, offset) => {
+    const monthDate = new Date(today.getFullYear(), today.getMonth() + offset, 1);
+    const key = getDateKey(monthDate.getFullYear(), monthDate.getMonth(), 1).slice(0, 7);
+    return {
+      key,
+      label: new Intl.DateTimeFormat("en-US", { month: "short" }).format(monthDate),
+      year: monthDate.getFullYear(),
+      count: homepageDeadlines.filter(
+        (deadline) => deadline.date >= todayKey && deadline.date.startsWith(key),
+      ).length,
+    };
+  });
+  const timelineDeadlineCount = timelineMonths.reduce((total, month) => total + month.count, 0);
+  const laterDeadlineCount = upcomingDeadlines.length - timelineDeadlineCount;
+  const maxTimelineCount = Math.max(1, ...timelineMonths.map((month) => month.count));
+  const activeTimelineMonth =
+    timelineMonths.find((month) => month.key === selectedTimelineMonth) ?? timelineMonths[0];
+  const timelineMonthDeadlines = homepageDeadlines
+    .filter(
+      (deadline) =>
+        deadline.date >= todayKey && deadline.date.startsWith(activeTimelineMonth.key),
+    )
+    .sort((first, second) => first.date.localeCompare(second.date));
   const totalRequirements = checklistSchools.reduce((total, school) => total + school.requirements.length, 0);
   const completedRequirements = checklistSchools.reduce(
     (total, school) => total + school.requirements.filter((requirement) => requirement.done).length,
@@ -1197,48 +1240,97 @@ export default function Home() {
 
             <div className="rounded-[1.25rem] border border-[#c6a45c]/50 bg-[#f4eee2] p-5 text-slate-800 shadow-sm">
               <h3 className="text-lg font-semibold text-emerald-950">Application progress</h3>
-              <div className="mt-5 space-y-4">
-                {[
-                  ["Essays", 80],
-                  ["Recommendations", 65],
-                  ["Scholarships", 55],
-                ].map(([label, value]) => (
-                  <div key={label}>
-                    <div className="mb-1 flex justify-between text-sm text-slate-700">
-                      <span>{label}</span>
-                      <span>{value}%</span>
-                    </div>
-                    <div className="h-2.5 rounded-full bg-emerald-950/10">
+              {applicationProgressItems.length > 0 ? (
+                <div className="mt-5 space-y-4">
+                  {applicationProgressItems.map(({ category, completed, total, percentage }) => (
+                    <div key={category}>
+                      <div className="mb-1 flex justify-between gap-3 text-sm text-slate-700">
+                        <span>{category}</span>
+                        <span className="shrink-0">{completed}/{total} · {percentage}%</span>
+                      </div>
                       <div
-                        className="h-2.5 rounded-full bg-[#28734e]"
-                        style={{ width: `${value}%` }}
-                      />
+                        className="h-2.5 rounded-full bg-emerald-950/10"
+                        role="progressbar"
+                        aria-label={`${category} progress`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={percentage}
+                      >
+                        <div
+                          className="h-2.5 rounded-full bg-[#28734e] transition-[width]"
+                          style={{ width: `${percentage}%` }}
+                        />
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-5 rounded-xl border border-emerald-900/10 bg-white px-4 py-6 text-center text-sm text-slate-600">
+                  Add checklist tasks to your colleges to see application progress.
+                </p>
+              )}
             </div>
 
             <div className="rounded-[1.25rem] border border-[#c6a45c]/50 bg-[#f4eee2] p-5 text-slate-800 shadow-sm md:col-span-2">
-              <h3 className="text-lg font-semibold text-emerald-950">Deadline timeline</h3>
-              <div className="mt-5 grid gap-4 md:grid-cols-4">
-                {[
-                  { month: "Sep", value: 40, label: "Essay review" },
-                  { month: "Oct", value: 70, label: "Applications" },
-                  { month: "Nov", value: 90, label: "Scholarships" },
-                  { month: "Dec", value: 50, label: "Decisions" },
-                ].map((item) => (
-                  <div key={item.month} className="rounded-xl border border-emerald-900/10 bg-white p-3 shadow-sm">
-                    <div className="flex h-24 items-end">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-lg font-semibold text-emerald-950">Deadline timeline</h3>
+                <p className="text-xs text-slate-600">
+                  {timelineDeadlineCount} in next 6 months · {laterDeadlineCount} later · {overdueDeadlines.length} past due
+                </p>
+              </div>
+              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
+                {timelineMonths.map((month) => (
+                  <button
+                    key={month.key}
+                    type="button"
+                    onClick={() => setSelectedTimelineMonth(month.key)}
+                    aria-pressed={activeTimelineMonth.key === month.key}
+                    className={`rounded-xl border p-3 text-left shadow-sm transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${
+                      activeTimelineMonth.key === month.key
+                        ? "border-[#28734e] bg-emerald-50 ring-2 ring-[#28734e]/20"
+                        : "border-emerald-900/10 bg-white hover:border-emerald-700/40"
+                    }`}
+                  >
+                    <div className="flex h-24 items-end rounded-lg bg-emerald-950/5">
                       <div
-                        className="w-full rounded-t-xl bg-[#28734e]"
-                        style={{ height: `${item.value}%` }}
+                        className="w-full rounded-t-lg bg-[#28734e] transition-[height]"
+                        style={{
+                          height: month.count
+                            ? `${Math.max(10, (month.count / maxTimelineCount) * 100)}%`
+                            : "0%",
+                        }}
                       />
                     </div>
-                    <p className="mt-3 text-center text-sm font-semibold text-emerald-950">{item.month}</p>
-                    <p className="text-center text-xs text-slate-500">{item.label}</p>
-                  </div>
+                    <p className="mt-3 text-center text-sm font-semibold text-emerald-950">
+                      {month.label} {month.year}
+                    </p>
+                    <p className="text-center text-xs text-slate-500">
+                      {month.count} {month.count === 1 ? "deadline" : "deadlines"}
+                    </p>
+                  </button>
                 ))}
+              </div>
+              <div className="mt-4 rounded-xl border border-emerald-900/10 bg-white p-4">
+                <h4 className="text-sm font-semibold text-emerald-950">
+                  {activeTimelineMonth.label} {activeTimelineMonth.year} deadlines
+                </h4>
+                {timelineMonthDeadlines.length > 0 ? (
+                  <ul className="mt-3 space-y-2">
+                    {timelineMonthDeadlines.map((deadline) => (
+                      <li
+                        key={deadline.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-950/5 px-3 py-2 text-sm"
+                      >
+                        <span className="font-medium text-slate-800">{deadline.title}</span>
+                        <span className="text-xs text-slate-600">
+                          {deadline.source} · {formatDeadlineDate(deadline.date)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-slate-600">No tracked deadlines for this month.</p>
+                )}
               </div>
             </div>
 
