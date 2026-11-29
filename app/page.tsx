@@ -169,6 +169,15 @@ function getChecklistErrorMessage(error: unknown, operation: "load" | "save"): s
     : `An unexpected error occurred while trying to ${operation} your checklist.`;
 }
 
+function Spinner({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+    </svg>
+  );
+}
+
 const initialChatMessages: ChatMessage[] = [
   {
     sender: "bot",
@@ -187,7 +196,8 @@ const confettiPieces = Array.from({ length: 56 }, (_, index) => ({
   height: `${10 + (index % 4) * 3}px`,
 }));
 
-type TaskDraft = { id: number; name: string; date: string; type: string; saved: boolean };
+type Round = { type: string; due_date: string };
+type TaskDraft = { id: number; name: string; date: string; type: string; saved: boolean; ai?: boolean };
 const createTaskDraft = (): TaskDraft => ({
   id: Date.now() + Math.random(),
   name: "",
@@ -232,6 +242,12 @@ export default function Home() {
   const [newAppType, setNewAppType] = useState("");
   const [newAppDueDate, setNewAppDueDate] = useState("");
   const [taskDrafts, setTaskDrafts] = useState<TaskDraft[]>(() => [createTaskDraft()]);
+  const [rounds, setRounds] = useState<Round[]>([]);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupError, setLookupError] = useState("");
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const lookupRequestId = useRef(0);
+  const tasksRequestId = useRef(0);
   const [editingSchoolId, setEditingSchoolId] = useState<number | null>(null);
   const [showNewRequirementForm, setShowNewRequirementForm] = useState(false);
   const [newRequirementTitle, setNewRequirementTitle] = useState("");
@@ -399,29 +415,118 @@ export default function Home() {
     return () => window.clearTimeout(timeoutId);
   }, [celebration]);
 
-  const closeAddSchool = () => {
-    setShowAddSchool(false);
-    setNewSchoolName("");
-    setNewSchoolFitCategory(null);
+    const closeAddSchool = () => {
+      setShowAddSchool(false);
+      setNewSchoolName("");
+      setNewSchoolFitCategory(null);
+      setNewAppType("");
+      setNewAppDueDate("");
+      setTaskDrafts([createTaskDraft()]);
+      setAddSchoolError("");
+      lookupRequestId.current += 1;
+      tasksRequestId.current += 1;
+      setRounds([]);
+      setLookupLoading(false);
+      setLookupError("");
+      setTasksLoading(false);
+    };
+
+    const updateTaskDraft = (id: number, changes: Partial<TaskDraft>) => {
+      setTaskDrafts((current) =>
+        current.map((t) =>
+          t.id === id
+            ? { ...t, ...changes, ...(changes.saved === undefined ? { ai: false } : {}) }
+            : t,
+        ),
+      );
+    };
+
+    const addTaskDraft = () => {
+      setTaskDrafts((current) => [...current, createTaskDraft()]);
+    };
+
+    const removeTaskDraft = (id: number) => {
+      setTaskDrafts((current) => {
+        const next = current.filter((t) => t.id !== id);
+        return next.length ? next : [createTaskDraft()];
+      });
+    };
+    
+    const findDeadlines = async () => {
+    const school = newSchoolName.trim();
+    if (!school) return;
+
+    const requestId = ++lookupRequestId.current;
+    setLookupLoading(true);
+    setLookupError("");
+    setRounds([]);
     setNewAppType("");
     setNewAppDueDate("");
-    setTaskDrafts([createTaskDraft()]);
-    setAddSchoolError("");
+
+    try {
+      const response = await fetch("/api/deadlines", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ school }),
+      });
+      const result = (await response.json()) as { rounds?: Round[] };
+      if (!response.ok || !result.rounds?.length) throw new Error();
+      if (requestId === lookupRequestId.current) setRounds(result.rounds);
+    } catch {
+      if (requestId === lookupRequestId.current) {
+        setLookupError("Couldn't find deadlines. You can enter them manually.");
+      }
+    } finally {
+      if (requestId === lookupRequestId.current) setLookupLoading(false);
+    }
   };
 
-  const updateTaskDraft = (id: number, changes: Partial<TaskDraft>) => {
-    setTaskDrafts((current) => current.map((t) => (t.id === id ? { ...t, ...changes } : t)));
+  const generateTasks = async (roundType: string, appDueDate: string) => {
+    const school = newSchoolName.trim();
+    const requestId = ++tasksRequestId.current;
+    setTasksLoading(true);
+
+    try {
+      const response = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ school, roundType, appDueDate }),
+      });
+      const result = (await response.json()) as {
+        tasks?: { type: string; title: string; due_date: string }[];
+      };
+      if (!response.ok || !result.tasks) throw new Error();
+      if (requestId !== tasksRequestId.current) return;
+
+      const generated: TaskDraft[] = result.tasks
+        .filter((task) => task.type !== "Application")
+        .map((task) => ({
+          ...createTaskDraft(),
+          name: task.title,
+          date: task.due_date,
+          type: task.type,
+          saved: true,
+          ai: true,
+        }));
+
+      setTaskDrafts((current) => {
+        const manual = current.filter((draft) => draft.name.trim() && !draft.ai);
+        const next = [...generated, ...manual];
+        return next.length ? next : [createTaskDraft()];
+      });
+    } catch {
+
+    } finally {
+      if (requestId === tasksRequestId.current) setTasksLoading(false);
+    }
   };
 
-  const addTaskDraft = () => {
-    setTaskDrafts((current) => [...current, createTaskDraft()]);
-  };
-
-  const removeTaskDraft = (id: number) => {
-    setTaskDrafts((current) => {
-      const next = current.filter((t) => t.id !== id);
-      return next.length ? next : [createTaskDraft()];
-    });
+  const selectRound = (type: string) => {
+    setNewAppType(type);
+    const round = rounds.find((item) => item.type === type);
+    if (!round) return;
+    setNewAppDueDate(round.due_date);
+    void generateTasks(type, round.due_date);
   };
 
   const handleAddSchool = () => {
@@ -1650,24 +1755,72 @@ export default function Home() {
         </div>
 
         <div className="space-y-4 px-4 py-4">
-          <label className="block text-xs font-semibold text-emerald-950">
-            School name <span className="text-rose-500">*</span>
+          <div>
+            <div className="flex items-center justify-between">
+              <label htmlFor="school-name" className="text-xs font-semibold text-emerald-950">
+                School name <span className="text-rose-500">*</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => void findDeadlines()}
+                disabled={lookupLoading || !newSchoolName.trim()}
+                className="rounded-lg border border-emerald-900/20 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Auto-fill deadlines
+              </button>
+            </div>
+
             <input
+              id="school-name"
               type="text"
               value={newSchoolName}
               onChange={(event) => {
                 setNewSchoolName(event.target.value);
                 setAddSchoolError("");
               }}
-
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void findDeadlines();
+                }
+              }}
               placeholder="e.g. Northbridge University"
               className={`mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:ring-2 ${
-                addSchoolError ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100" : "border-emerald-900/15 focus:border-[#c6a45c] focus:ring-[#f4e8c1]"}`}/>
-            
-              {addSchoolError && (
-                <span className="mt-1 block text-xs font-normal text-rose-600">{addSchoolError}</span>
+                addSchoolError
+                  ? "border-rose-400 focus:border-rose-500 focus:ring-rose-100"
+                  : "border-emerald-900/15 focus:border-[#c6a45c] focus:ring-[#f4e8c1]"
+              }`}
+            />
+            {addSchoolError && (
+              <span className="mt-1 block text-xs font-normal text-rose-600">{addSchoolError}</span>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-4">
+              {lookupLoading && (
+                <div className="flex items-center gap-3 rounded-xl border border-emerald-900/15 bg-white px-6 py-3 text-base font-semibold text-emerald-950" role="status">
+                  <Spinner className="h-5 w-5 shrink-0 text-[#28734e]" />
+                  AI is searching…
+                </div>
               )}
-          </label>
+
+              {!lookupLoading && rounds.length > 0 && !newAppType && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-6 py-3 text-base font-semibold text-amber-900" role="status">
+                  Select an application type below.
+                </div>
+              )}
+
+              {tasksLoading && (
+                <div className="flex items-center gap-3 rounded-xl border border-emerald-900/15 bg-white px-6 py-3 text-base font-semibold text-emerald-950" role="status">
+                  <Spinner className="h-5 w-5 shrink-0 text-[#28734e]" />
+                  AI is searching for tasks…
+                </div>
+              )}
+            </div>
+
+            {lookupError && (
+              <p className="mt-2 text-center text-sm text-rose-600" role="alert">{lookupError}</p>
+            )}
+          </div>
 
           <fieldset>
             <legend className="text-xs font-semibold text-emerald-950">School fit (optional)</legend>
@@ -1698,16 +1851,33 @@ export default function Home() {
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-xs font-semibold text-emerald-950">
               Application Type
-              <select
-                value={newAppType}
-                onChange={(event) => setNewAppType(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-emerald-900/15 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[#c6a45c] focus:ring-2 focus:ring-[#f4e8c1]"
-              >
-                <option value="">Select an application type</option>
-                <option>Common Application</option>
-                <option>Coalition Application</option>
-                <option>Direct application</option>
-              </select>
+              {rounds.length > 0 ? (
+                <select
+                  value={newAppType}
+                  onChange={(event) => selectRound(event.target.value)}
+                  disabled={tasksLoading}
+                  className={`mt-1 w-full rounded-lg border bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[#c6a45c] focus:ring-2 focus:ring-[#f4e8c1] disabled:opacity-60 ${
+                    !newAppType ? "border-amber-400 ring-2 ring-amber-200" : "border-emerald-900/15"
+                  }`}
+                >
+                  <option value="">Select an application type to find deadlines and tasks</option>
+                  {rounds.map((round) => (
+                    <option key={round.type} value={round.type}>{round.type}</option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  value={newAppType}
+                  onChange={(event) => setNewAppType(event.target.value)}
+                  disabled={lookupLoading}
+                  className="mt-1 w-full rounded-lg border border-emerald-900/15 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[#c6a45c] focus:ring-2 focus:ring-[#f4e8c1] disabled:opacity-60"
+                >
+                  <option value="">Select an application type</option>
+                  <option>Common Application</option>
+                  <option>Coalition Application</option>
+                  <option>Direct application</option>
+                </select>
+              )}
             </label>
             <label className="block text-xs font-semibold text-emerald-950">
               Application Due Date
@@ -1721,42 +1891,57 @@ export default function Home() {
           </div>
 
           <div className="space-y-4 pt-2">
-  <p className="text-sm font-semibold text-emerald-950">Tasks</p>
+            <p className="text-sm font-semibold text-emerald-950">Tasks</p>
 
-  {taskDrafts.map((task, index) =>
-    task.saved ? (
-      <div
-        key={task.id}
-        className="flex items-center gap-4 rounded-lg border border-emerald-900/15 bg-white px-3 py-2"
-      >
-        <div className="flex-1">
-          <p className="text-sm font-semibold text-emerald-950">{task.name}</p>
-          <p className="text-xs text-slate-400">{task.type || "Task"}</p>
-        </div>
-        <span className="text-xs text-slate-500">
-          {task.date ? formatDeadlineDate(task.date) : ""}
-        </span>
-        <button
-          type="button"
-          onClick={() => updateTaskDraft(task.id, { saved: false })}
-          className="rounded-lg px-2 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-900/10"
+            {tasksLoading && (
+              <div className="space-y-2" aria-hidden="true">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="h-12 animate-pulse rounded-lg bg-emerald-900/10" />
+                ))}
+              </div>
+            )}
+
+            {!tasksLoading && rounds.length > 0 && !newAppType && (
+              <p className="text-xs text-slate-500">
+                Choose an application type above to generate tasks automatically, or add your own below.
+              </p>
+            )}
+
+            {taskDrafts.map((task, index) =>
+              task.saved ? (
+                <div
+                  key={task.id}
+                  className="flex items-center gap-4 rounded-lg border border-emerald-900/15 bg-white px-3 py-2"
+                >
+                  <div className="flex-1">
+                    <p className="text-sm font-semibold text-emerald-950">{task.name}</p>
+                    <p className="text-xs text-slate-400">{task.type || "Task"}</p>
+                  </div>
+                  <span className="text-xs text-slate-500">
+                    {task.date ? formatDeadlineDate(task.date) : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateTaskDraft(task.id, { saved: false })}
+                    className="rounded-lg px-2 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-900/10"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeTaskDraft(task.id)}
+                    aria-label={`Remove ${task.name}`}
+                    className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                  ✕
+                </button>
+              </div>
+            ) : (
+  
+        <div
+          key={task.id}
+          className="space-y-4 rounded-lg border border-emerald-900/15 bg-white/60 p-3"
         >
-          Edit
-        </button>
-        <button
-          type="button"
-          onClick={() => removeTaskDraft(task.id)}
-          aria-label={`Remove ${task.name}`}
-          className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-        >
-          ✕
-        </button>
-      </div>
-    ) : (
-      <div
-        key={task.id}
-        className="space-y-4 rounded-lg border border-emerald-900/15 bg-white/60 p-3"
-      >
         <div className="flex items-center justify-between">
           <p className="text-xs font-semibold text-emerald-950">Task {index + 1}</p>
           {taskDrafts.length > 1 && (
@@ -1839,7 +2024,7 @@ export default function Home() {
           <button
             type="button"
             onClick={handleAddSchool}
-            disabled={!newSchoolName.trim()}
+            disabled={!newSchoolName.trim() || lookupLoading || tasksLoading}
             className="w-full rounded-lg bg-[#28734e] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#205b3e] disabled:cursor-not-allowed disabled:opacity-50">
             + Add school
           </button>
