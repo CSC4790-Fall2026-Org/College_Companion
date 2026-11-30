@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
-import { askWithSearch } from "@/lib/openrouter";
+import { askWithSearch, parseJsonLoose } from "@/lib/openrouter";
 
 const TASK_TYPES = [
   "Application",
@@ -36,8 +36,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid input" }, { status: 400 });
   }
 
-  // TODO: cache check keyed on `${school.trim().toLowerCase()}:${roundType}:${cycle}`
-
   try {
     const raw = await askWithSearch(
       `Search the web and use the school's official admissions and financial aid pages. Do not answer from memory.List the tasks a first-year applicant must complete to apply to "${school}" under the "${roundType}" round for the ${cycle} cycle.
@@ -53,17 +51,12 @@ export async function POST(req: Request) {
     {"tasks":[{"type":"<one of the five>","title":"<short specific title>","due_date":"YYYY-MM-DD or null","notes":"<optional, one line>"}]}
 
     Include a Writing supplement task only if the school actually requires supplemental writing. Do not invent requirements. Keep each title under 12 words and each note under 15 words. Return at most 8 tasks.`,
-      3000,
+      5000,
     );
 
     console.log("tasks raw output:", raw.slice(0, 1500));
 
-    const text = raw.replace(/```json|```/g, "").trim();
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start === -1 || end === -1) throw new Error("No JSON found in model output");
-
-    const json = JSON.parse(text.slice(start, end + 1)) as { tasks?: unknown[] };
+    const json = parseJsonLoose(raw) as { tasks?: unknown[] };
 
     const tasks = (json.tasks ?? []).flatMap((t) => {
       const parsed = ModelTaskSchema.safeParse(t);

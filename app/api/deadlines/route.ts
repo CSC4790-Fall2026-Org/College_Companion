@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
-import { askWithSearch } from "@/lib/openrouter";
+import { askWithSearch, parseJsonLoose } from "@/lib/openrouter";
 
 const RoundSchema = z.object({
   type: z.enum([
@@ -40,12 +40,7 @@ Only include rounds the school actually offers. If you can't verify a date, omit
 
     console.log("deadlines raw output:", raw.slice(0, 1500));
 
-    const text = raw.replace(/```json|```/g, "").trim();
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start === -1 || end === -1) throw new Error("No JSON found in model output");
-
-    const json = JSON.parse(text.slice(start, end + 1)) as {
+    const json = parseJsonLoose(raw) as {
       school?: string;
       rounds?: unknown[];
       source_url?: string;
