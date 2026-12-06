@@ -80,7 +80,7 @@ npm run dev
 	```
 
 	The model is configurable; choose a model available to your OpenRouter account. Keep the key server-side and do not prefix it with `NEXT_PUBLIC_`.
-3. Restart the development server, then open the College Chat tab. Non-casual questions use OpenRouter's web search plugin, which may add search charges to model usage.
+3. Restart the development server, then open the College Chat tab. Non-casual questions use OpenRouter's web search plugin, which may add search charges to model usage. Chat requests also include the signed-in user's saved college checklist and custom deadlines as context; the chatbot cannot edit that data or navigate between tabs.
 
 Run the app with `npm run dev`.
 

@@ -35,6 +35,15 @@ type StreamChunk = {
   error?: { message?: string };
 };
 
+type AiPlanningContext = {
+  deadlines: { title: string; date: string }[];
+  schools: {
+    name: string;
+    fitCategory?: SchoolFitCategory;
+    requirements: { title: string; category: string; date: string; done: boolean }[];
+  }[];
+};
+
 type Deadline = {
   id: number;
   title: string;
@@ -905,11 +914,40 @@ export default function Home() {
     };
 
     try {
+      const planningContext: AiPlanningContext = {
+        deadlines: deadlinesLoaded
+          ? deadlines
+              .filter((deadline) => {
+                const defaultDeadline = defaultDeadlines.find((item) => item.id === deadline.id);
+                return (
+                  !defaultDeadline ||
+                  defaultDeadline.title !== deadline.title ||
+                  defaultDeadline.date !== deadline.date
+                );
+              })
+              .map(({ title, date }) => ({ title, date }))
+          : [],
+        schools:
+          user && checklistLoadState === "ready"
+            ? checklistSchools.map((school) => ({
+                name: school.name,
+                ...(school.fitCategory ? { fitCategory: school.fitCategory } : {}),
+                requirements: school.requirements.map(({ title, category, date, done }) => ({
+                  title,
+                  category,
+                  date,
+                  done,
+                })),
+              }))
+            : [],
+      };
+
       const response = await fetch("/api/ai-helper", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: prompt,
+          context: planningContext,
           history: chatMessages
             .slice(initialChatMessages.length)
             .filter((chatMessage) => chatMessage.text.trim())
